@@ -23,6 +23,8 @@ ReactDOM.createRoot(document.getElementById("root")).render(
           <Route path="resources" element={<ResourcesPage />} />
           <Route path="profile" element={<ProfilePage />} />
         </Route>
+        <Route path="/results" element={<AssessmentsPage />} />
+        <Route path="/history" element={<ResourcesPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
