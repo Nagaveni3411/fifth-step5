@@ -8,6 +8,8 @@ import {
   getAnalysisById,
   getLatestAnalysis,
   getSelectedAnalysisId,
+  generateCompanyIntel,
+  generateRoundMapping,
   setSelectedAnalysisId,
   updateHistoryEntry
 } from "../lib/analysis";
@@ -29,21 +31,29 @@ function AssessmentsPage() {
     if (!analysis) return;
     const defaultMap = buildDefaultConfidenceMap(analysis.extractedSkills || {});
     const mergedMap = { ...defaultMap, ...(analysis.skillConfidenceMap || {}) };
-    const isSame = JSON.stringify(mergedMap) === JSON.stringify(analysis.skillConfidenceMap || {});
-    if (isSame) return;
-
     const base = analysis.baseReadinessScore ?? analysis.readinessScore ?? 0;
+    const companyIntel = analysis.companyIntel || generateCompanyIntel(analysis.company, analysis.jdText, analysis.extractedSkills);
+    const roundMapping = analysis.roundMapping || generateRoundMapping(analysis.extractedSkills || {}, companyIntel);
+    const isSameMap = JSON.stringify(mergedMap) === JSON.stringify(analysis.skillConfidenceMap || {});
+    const hasIntel = Boolean(analysis.companyIntel);
+    const hasRoundMapping = Boolean(analysis.roundMapping);
+    if (isSameMap && hasIntel && hasRoundMapping && analysis.baseReadinessScore != null) return;
+
     const liveScore = calculateAdjustedReadinessScore(base, mergedMap);
     const patched = {
       ...analysis,
       baseReadinessScore: base,
       skillConfidenceMap: mergedMap,
+      companyIntel,
+      roundMapping,
       readinessScore: liveScore
     };
     setAnalysis(patched);
     updateHistoryEntry(analysis.id, {
       baseReadinessScore: base,
       skillConfidenceMap: mergedMap,
+      companyIntel,
+      roundMapping,
       readinessScore: liveScore
     });
   }, [analysis]);
@@ -109,6 +119,8 @@ function AssessmentsPage() {
   const skillConfidenceMap = analysis.skillConfidenceMap || buildDefaultConfidenceMap(analysis.extractedSkills || {});
   const liveScore = calculateAdjustedReadinessScore(baseScore, skillConfidenceMap);
   const weakSkills = allSkills.filter((skill) => skillConfidenceMap[skill] !== "know").slice(0, 3);
+  const companyIntel = analysis.companyIntel || generateCompanyIntel(analysis.company, analysis.jdText, analysis.extractedSkills);
+  const roundMapping = analysis.roundMapping || generateRoundMapping(analysis.extractedSkills || {}, companyIntel);
 
   const planText = analysis.plan
     .map((day) => `${day.day} - ${day.focus}\n${day.tasks.map((task) => `- ${task}`).join("\n")}`)
@@ -125,6 +137,16 @@ function AssessmentsPage() {
     "",
     "KEY SKILLS EXTRACTED",
     ...Object.entries(analysis.extractedSkills).map(([category, skills]) => `${category}: ${skills.join(", ")}`),
+    "",
+    "COMPANY INTEL",
+    `Company: ${companyIntel.companyName}`,
+    `Industry: ${companyIntel.industry}`,
+    `Estimated size: ${companyIntel.sizeCategory}`,
+    `Typical Hiring Focus: ${companyIntel.typicalHiringFocus}`,
+    companyIntel.demoNote,
+    "",
+    "ROUND MAPPING",
+    ...roundMapping.map((item) => `${item.round}\nWhy this round matters: ${item.whyThisMatters}`),
     "",
     "ROUND-WISE PREPARATION CHECKLIST",
     checklistText,
@@ -154,6 +176,59 @@ function AssessmentsPage() {
               <p className="text-xs text-slate-500">Base: {baseScore}/100 | live confidence-adjusted score</p>
             </div>
             <span className="text-2xl font-bold text-primary">{liveScore}/100</span>
+          </div>
+        </CardContent>
+      </Card>
+
+      {analysis.company ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Company Intel</CardTitle>
+            <CardDescription>Context generated from provided company name and JD keywords.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 p-4">
+              <p className="text-sm text-slate-700">
+                <span className="font-semibold text-slate-900">Company: </span>
+                {companyIntel.companyName}
+              </p>
+              <p className="mt-2 text-sm text-slate-700">
+                <span className="font-semibold text-slate-900">Industry: </span>
+                {companyIntel.industry}
+              </p>
+              <p className="mt-2 text-sm text-slate-700">
+                <span className="font-semibold text-slate-900">Estimated size: </span>
+                {companyIntel.sizeCategory}
+              </p>
+              <div className="mt-3 rounded-md border border-indigo-100 bg-white p-3">
+                <p className="text-sm font-semibold text-slate-900">Typical Hiring Focus</p>
+                <p className="mt-1 text-sm text-slate-700">{companyIntel.typicalHiringFocus}</p>
+              </div>
+              <p className="mt-3 text-xs text-slate-500">{companyIntel.demoNote}</p>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Round Mapping</CardTitle>
+          <CardDescription>Dynamic interview flow based on company context and detected stack.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="space-y-4">
+            {roundMapping.map((item, index) => (
+              <div key={item.round} className="flex gap-3">
+                <div className="flex flex-col items-center">
+                  <span className="mt-1 h-3 w-3 rounded-full bg-primary" />
+                  {index < roundMapping.length - 1 ? <span className="mt-1 h-full w-px bg-indigo-200" /> : null}
+                </div>
+                <div className="pb-3">
+                  <p className="text-sm font-semibold text-slate-900">{item.round}</p>
+                  <p className="mt-1 text-sm text-slate-700">Why this round matters: {item.whyThisMatters}</p>
+                </div>
+              </div>
+            ))}
           </div>
         </CardContent>
       </Card>

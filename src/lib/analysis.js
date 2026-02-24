@@ -83,6 +83,23 @@ const QUESTION_BANK = {
   Go: "How do goroutines and channels help build concurrent services in Go?"
 };
 
+const ENTERPRISE_COMPANIES = [
+  "amazon",
+  "infosys",
+  "tcs",
+  "tata consultancy services",
+  "wipro",
+  "accenture",
+  "cognizant",
+  "ibm",
+  "google",
+  "microsoft",
+  "meta",
+  "oracle"
+];
+
+const MID_SIZE_COMPANIES = ["zoho", "razorpay", "freshworks", "postman", "atlassian", "swiggy", "zomato"];
+
 function uniq(items) {
   return [...new Set(items)];
 }
@@ -133,6 +150,112 @@ export function calculateAdjustedReadinessScore(baseReadinessScore, skillConfide
     return sum - 2;
   }, 0);
   return Math.max(0, Math.min(100, base + delta));
+}
+
+export function generateCompanyIntel(company, jdText = "", extractedSkills = {}) {
+  const companyName = (company || "").trim();
+  const normalizedCompany = companyName.toLowerCase();
+  const jd = (jdText || "").toLowerCase();
+  const allSkills = flattenSkills(extractedSkills);
+
+  const industry = (() => {
+    if (/\b(fintech|bank|payments|insurance)\b/i.test(jd) || /pay|bank|finance/.test(normalizedCompany)) {
+      return "Financial Technology";
+    }
+    if (/\b(healthcare|hospital|medical|pharma)\b/i.test(jd) || /health|med|pharma/.test(normalizedCompany)) {
+      return "Healthcare Technology";
+    }
+    if (/\b(e-?commerce|retail|marketplace)\b/i.test(jd) || /mart|shop|commerce/.test(normalizedCompany)) {
+      return "E-commerce";
+    }
+    if (allSkills.some((skill) => ["AWS", "Azure", "GCP", "Docker", "Kubernetes"].includes(skill))) {
+      return "Cloud and Platform Engineering";
+    }
+    return "Technology Services";
+  })();
+
+  const sizeCategory = (() => {
+    if (!companyName) return "Startup (<200)";
+    if (ENTERPRISE_COMPANIES.some((name) => normalizedCompany.includes(name))) return "Enterprise (2000+)";
+    if (MID_SIZE_COMPANIES.some((name) => normalizedCompany.includes(name))) return "Mid-size (200-2000)";
+    return "Startup (<200)";
+  })();
+
+  const typicalHiringFocus =
+    sizeCategory === "Enterprise (2000+)"
+      ? "Structured DSA rounds with strong emphasis on core CS fundamentals and consistency under timed evaluations."
+      : "Practical problem solving, ownership mindset, and stack depth with project execution clarity.";
+
+  return {
+    companyName: companyName || "Unknown Company",
+    industry,
+    sizeCategory,
+    typicalHiringFocus,
+    demoNote: "Demo Mode: Company intel generated heuristically."
+  };
+}
+
+export function generateRoundMapping(extractedSkills, companyIntel) {
+  const skills = flattenSkills(extractedSkills);
+  const has = (skill) => skills.includes(skill);
+  const isEnterprise = (companyIntel?.sizeCategory || "").startsWith("Enterprise");
+
+  if (isEnterprise && has("DSA")) {
+    return [
+      {
+        round: "Round 1: Online Test (DSA + Aptitude)",
+        whyThisMatters:
+          "This screens speed, accuracy, and baseline reasoning before deeper interview investment."
+      },
+      {
+        round: "Round 2: Technical (DSA + Core CS)",
+        whyThisMatters:
+          "Interviewers validate problem-solving depth and fundamentals needed for large-scale engineering teams."
+      },
+      {
+        round: "Round 3: Tech + Projects",
+        whyThisMatters:
+          "Project discussions prove applied engineering judgment beyond textbook answers."
+      },
+      {
+        round: "Round 4: HR",
+        whyThisMatters:
+          "Final alignment on communication, ownership, and long-term team fit."
+      }
+    ];
+  }
+
+  if (!isEnterprise && (has("React") || has("Node.js") || has("Next.js") || has("Express"))) {
+    return [
+      {
+        round: "Round 1: Practical Coding",
+        whyThisMatters: "Startups prioritize execution speed and ability to ship working solutions quickly."
+      },
+      {
+        round: "Round 2: System Discussion",
+        whyThisMatters: "This checks design tradeoffs, architecture thinking, and ownership in ambiguous scenarios."
+      },
+      {
+        round: "Round 3: Culture Fit",
+        whyThisMatters: "Small teams need strong collaboration and accountability from day one."
+      }
+    ];
+  }
+
+  return [
+    {
+      round: "Round 1: Aptitude + Coding Basics",
+      whyThisMatters: "Builds confidence on fundamentals and shortlisting criteria."
+    },
+    {
+      round: "Round 2: Technical Interview",
+      whyThisMatters: "Evaluates your skill depth, debugging approach, and engineering clarity."
+    },
+    {
+      round: "Round 3: Project and Behavioral",
+      whyThisMatters: "Connects technical capability with real delivery experience and team fit."
+    }
+  ];
 }
 
 export function computeReadinessScore({ extractedSkills, company, role, jdText }) {
@@ -290,6 +413,8 @@ export function createAnalysisEntry({ company, role, jdText }) {
   const plan = generatePlan(extractedSkills);
   const questions = generateQuestions(extractedSkills);
   const readinessScore = computeReadinessScore({ extractedSkills, company, role, jdText });
+  const companyIntel = generateCompanyIntel(company, jdText, extractedSkills);
+  const roundMapping = generateRoundMapping(extractedSkills, companyIntel);
 
   return {
     id: `analysis_${Date.now()}`,
@@ -301,6 +426,8 @@ export function createAnalysisEntry({ company, role, jdText }) {
     plan,
     checklist,
     questions,
+    companyIntel,
+    roundMapping,
     readinessScore,
     baseReadinessScore: readinessScore,
     skillConfidenceMap: buildDefaultConfidenceMap(extractedSkills)
