@@ -115,6 +115,26 @@ function flattenSkills(extractedSkills) {
   return uniq(Object.values(extractedSkills).flat());
 }
 
+export function getAllExtractedSkills(extractedSkills) {
+  return flattenSkills(extractedSkills);
+}
+
+export function buildDefaultConfidenceMap(extractedSkills) {
+  return flattenSkills(extractedSkills).reduce((acc, skill) => {
+    acc[skill] = "practice";
+    return acc;
+  }, {});
+}
+
+export function calculateAdjustedReadinessScore(baseReadinessScore, skillConfidenceMap) {
+  const base = Number.isFinite(baseReadinessScore) ? baseReadinessScore : 0;
+  const delta = Object.values(skillConfidenceMap || {}).reduce((sum, value) => {
+    if (value === "know") return sum + 2;
+    return sum - 2;
+  }, 0);
+  return Math.max(0, Math.min(100, base + delta));
+}
+
 export function computeReadinessScore({ extractedSkills, company, role, jdText }) {
   const detectedCategoryCount = Object.keys(extractedSkills).filter((key) => key !== "General").length;
   let score = 35;
@@ -281,7 +301,9 @@ export function createAnalysisEntry({ company, role, jdText }) {
     plan,
     checklist,
     questions,
-    readinessScore
+    readinessScore,
+    baseReadinessScore: readinessScore,
+    skillConfidenceMap: buildDefaultConfidenceMap(extractedSkills)
   };
 }
 
@@ -301,6 +323,13 @@ export function saveToHistory(entry) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   localStorage.setItem(SELECTED_KEY, entry.id);
   return next;
+}
+
+export function updateHistoryEntry(entryId, patch) {
+  const existing = getHistory();
+  const next = existing.map((item) => (item.id === entryId ? { ...item, ...patch } : item));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  return next.find((item) => item.id === entryId) || null;
 }
 
 export function setSelectedAnalysisId(id) {

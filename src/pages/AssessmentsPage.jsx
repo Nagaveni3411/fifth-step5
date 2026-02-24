@@ -1,19 +1,89 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
-import { getAnalysisById, getLatestAnalysis, getSelectedAnalysisId, setSelectedAnalysisId } from "../lib/analysis";
+import {
+  buildDefaultConfidenceMap,
+  calculateAdjustedReadinessScore,
+  getAllExtractedSkills,
+  getAnalysisById,
+  getLatestAnalysis,
+  getSelectedAnalysisId,
+  setSelectedAnalysisId,
+  updateHistoryEntry
+} from "../lib/analysis";
 
 function AssessmentsPage() {
   const location = useLocation();
   const queryId = useMemo(() => new URLSearchParams(location.search).get("id"), [location.search]);
-  const effectiveId = queryId || getSelectedAnalysisId();
-  const analysis = effectiveId ? getAnalysisById(effectiveId) || getLatestAnalysis() : getLatestAnalysis();
+  const [analysis, setAnalysis] = useState(null);
+  const [copyStatus, setCopyStatus] = useState("");
 
   useEffect(() => {
-    if (queryId) {
-      setSelectedAnalysisId(queryId);
-    }
+    const effectiveId = queryId || getSelectedAnalysisId();
+    const loaded = effectiveId ? getAnalysisById(effectiveId) || getLatestAnalysis() : getLatestAnalysis();
+    if (queryId) setSelectedAnalysisId(queryId);
+    setAnalysis(loaded);
   }, [queryId]);
+
+  useEffect(() => {
+    if (!analysis) return;
+    const defaultMap = buildDefaultConfidenceMap(analysis.extractedSkills || {});
+    const mergedMap = { ...defaultMap, ...(analysis.skillConfidenceMap || {}) };
+    const isSame = JSON.stringify(mergedMap) === JSON.stringify(analysis.skillConfidenceMap || {});
+    if (isSame) return;
+
+    const base = analysis.baseReadinessScore ?? analysis.readinessScore ?? 0;
+    const liveScore = calculateAdjustedReadinessScore(base, mergedMap);
+    const patched = {
+      ...analysis,
+      baseReadinessScore: base,
+      skillConfidenceMap: mergedMap,
+      readinessScore: liveScore
+    };
+    setAnalysis(patched);
+    updateHistoryEntry(analysis.id, {
+      baseReadinessScore: base,
+      skillConfidenceMap: mergedMap,
+      readinessScore: liveScore
+    });
+  }, [analysis]);
+
+  function handleConfidenceChange(skill, value) {
+    setAnalysis((prev) => {
+      if (!prev) return prev;
+      const nextMap = { ...(prev.skillConfidenceMap || {}), [skill]: value };
+      const base = prev.baseReadinessScore ?? prev.readinessScore ?? 0;
+      const nextScore = calculateAdjustedReadinessScore(base, nextMap);
+      const next = { ...prev, skillConfidenceMap: nextMap, baseReadinessScore: base, readinessScore: nextScore };
+      updateHistoryEntry(prev.id, {
+        skillConfidenceMap: nextMap,
+        baseReadinessScore: base,
+        readinessScore: nextScore
+      });
+      return next;
+    });
+  }
+
+  async function copyText(label, text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyStatus(`${label} copied`);
+      window.setTimeout(() => setCopyStatus(""), 1500);
+    } catch {
+      setCopyStatus("Copy failed");
+      window.setTimeout(() => setCopyStatus(""), 1500);
+    }
+  }
+
+  function downloadTxt(filename, content) {
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   if (!analysis) {
     return (
@@ -34,6 +104,40 @@ function AssessmentsPage() {
     );
   }
 
+  const allSkills = getAllExtractedSkills(analysis.extractedSkills || {});
+  const baseScore = analysis.baseReadinessScore ?? analysis.readinessScore ?? 0;
+  const skillConfidenceMap = analysis.skillConfidenceMap || buildDefaultConfidenceMap(analysis.extractedSkills || {});
+  const liveScore = calculateAdjustedReadinessScore(baseScore, skillConfidenceMap);
+  const weakSkills = allSkills.filter((skill) => skillConfidenceMap[skill] !== "know").slice(0, 3);
+
+  const planText = analysis.plan
+    .map((day) => `${day.day} - ${day.focus}\n${day.tasks.map((task) => `- ${task}`).join("\n")}`)
+    .join("\n\n");
+  const checklistText = Object.entries(analysis.checklist)
+    .map(([round, items]) => `${round}\n${items.map((item) => `- ${item}`).join("\n")}`)
+    .join("\n\n");
+  const questionsText = analysis.questions.map((q, i) => `${i + 1}. ${q}`).join("\n");
+  const combinedTxt = [
+    `Company: ${analysis.company || "N/A"}`,
+    `Role: ${analysis.role || "N/A"}`,
+    `Base Readiness Score: ${baseScore}/100`,
+    `Live Readiness Score: ${liveScore}/100`,
+    "",
+    "KEY SKILLS EXTRACTED",
+    ...Object.entries(analysis.extractedSkills).map(([category, skills]) => `${category}: ${skills.join(", ")}`),
+    "",
+    "ROUND-WISE PREPARATION CHECKLIST",
+    checklistText,
+    "",
+    "7-DAY PLAN",
+    planText,
+    "",
+    "10 LIKELY INTERVIEW QUESTIONS",
+    questionsText,
+    "",
+    `Action Next: ${weakSkills.length ? weakSkills.join(", ") : "No weak skills marked"}`
+  ].join("\n");
+
   return (
     <section className="space-y-6">
       <Card>
@@ -45,8 +149,11 @@ function AssessmentsPage() {
         </CardHeader>
         <CardContent>
           <div className="flex items-center justify-between rounded-lg border border-indigo-100 bg-indigo-50 px-4 py-3">
-            <span className="text-sm font-medium text-slate-700">Readiness Score</span>
-            <span className="text-2xl font-bold text-primary">{analysis.readinessScore}/100</span>
+            <div>
+              <span className="text-sm font-medium text-slate-700">Readiness Score</span>
+              <p className="text-xs text-slate-500">Base: {baseScore}/100 | live confidence-adjusted score</p>
+            </div>
+            <span className="text-2xl font-bold text-primary">{liveScore}/100</span>
           </div>
         </CardContent>
       </Card>
@@ -54,21 +161,46 @@ function AssessmentsPage() {
       <Card>
         <CardHeader>
           <CardTitle>Key Skills Extracted</CardTitle>
-          <CardDescription>Detected from JD text using local heuristic analysis.</CardDescription>
+          <CardDescription>Set confidence for each skill. Default is Need practice.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {Object.entries(analysis.extractedSkills).map(([category, skills]) => (
             <div key={category} className="space-y-2">
               <p className="text-sm font-semibold text-slate-800">{category}</p>
-              <div className="flex flex-wrap gap-2">
-                {skills.map((skill) => (
-                  <span
-                    key={`${category}-${skill}`}
-                    className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-medium text-slate-700"
-                  >
-                    {skill}
-                  </span>
-                ))}
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                {skills.map((skill) => {
+                  const confidence = skillConfidenceMap[skill] || "practice";
+                  return (
+                    <div
+                      key={`${category}-${skill}`}
+                      className="flex items-center justify-between rounded-lg border border-indigo-200 bg-indigo-50/40 px-3 py-2"
+                    >
+                      <span className="text-sm font-medium text-slate-800">{skill}</span>
+                      <div className="inline-flex rounded-md border border-indigo-200 bg-white p-1">
+                        <button
+                          type="button"
+                          onClick={() => handleConfidenceChange(skill, "know")}
+                          className={`rounded px-2 py-1 text-xs font-semibold transition ${
+                            confidence === "know" ? "bg-primary text-white" : "text-slate-600 hover:bg-indigo-50"
+                          }`}
+                        >
+                          I know this
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleConfidenceChange(skill, "practice")}
+                          className={`rounded px-2 py-1 text-xs font-semibold transition ${
+                            confidence === "practice"
+                              ? "bg-primary text-white"
+                              : "text-slate-600 hover:bg-indigo-50"
+                          }`}
+                        >
+                          Need practice
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ))}
@@ -133,6 +265,61 @@ function AssessmentsPage() {
               </li>
             ))}
           </ol>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Export Tools</CardTitle>
+          <CardDescription>Copy or download your current analysis output.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => copyText("7-day plan", planText)}
+              className="rounded-lg border border-indigo-200 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-indigo-50"
+            >
+              Copy 7-day plan
+            </button>
+            <button
+              type="button"
+              onClick={() => copyText("Round checklist", checklistText)}
+              className="rounded-lg border border-indigo-200 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-indigo-50"
+            >
+              Copy round checklist
+            </button>
+            <button
+              type="button"
+              onClick={() => copyText("10 questions", questionsText)}
+              className="rounded-lg border border-indigo-200 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-indigo-50"
+            >
+              Copy 10 questions
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadTxt(`analysis-${analysis.id}.txt`, combinedTxt)}
+              className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90"
+            >
+              Download as TXT
+            </button>
+          </div>
+          {copyStatus ? <p className="text-sm text-emerald-700">{copyStatus}</p> : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Action Next</CardTitle>
+          <CardDescription>Prioritize weak skills before your next round.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 p-4">
+            <p className="text-sm font-semibold text-slate-800">
+              Top weak skills: {weakSkills.length ? weakSkills.join(", ") : "No weak skills marked"}
+            </p>
+            <p className="mt-2 text-sm text-slate-700">Start Day 1 plan now.</p>
+          </div>
         </CardContent>
       </Card>
     </section>
